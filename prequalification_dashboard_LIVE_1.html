@@ -243,6 +243,12 @@ tbody.pg-anim-prev{ animation: pgSlidePrev .28s ease; }
 .mini-pie{justify-content:center;}
 .mini-done{display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; border:2px solid var(--green); box-shadow:0 0 14px rgba(31,157,101,0.2);}
 .mini-done .mini-big{font-size:56px; color:var(--green);}
+.mini-split{display:flex; flex-direction:column; gap:12px; min-width:0;}
+.mini-split .mini-box{flex:1 1 0; padding-top:8px; padding-bottom:8px;}
+.mini-split .mini-big{font-size:38px;}
+.mini-split .mini-qmove{font-size:15px; margin-top:2px;}
+.mini-signed{border-color:var(--cyan); box-shadow:0 0 14px rgba(30,136,199,0.18);}
+.mini-signed .mini-big{color:var(--cyan);}
 .mini-qrow{display:flex; align-items:flex-end; justify-content:center; gap:16px;}
 .mini-qcol{display:flex; flex-direction:column; align-items:center;}
 .mini-qcap{font-family:var(--font-mono); font-size:10px; text-transform:uppercase; color:var(--text-dim); letter-spacing:.05em; margin-top:2px;}
@@ -349,7 +355,7 @@ tbody.pg-anim-prev{ animation: pgSlidePrev .28s ease; }
     </div>
   </div>
   <div class="topbar-meta">
-    <div class="meta-item"><span class="meta-label">Version</span><span class="meta-val">v62 · 10 Dec 2026, 13:05</span></div>
+    <div class="meta-item"><span class="meta-label">Version</span><span class="meta-val">v63 · 10 Dec 2026, 13:15</span></div>
     <div class="meta-item"><span class="meta-label">Data</span><span class="meta-val" id="lastUpdated">Loading…</span></div>
     <button class="btn-ghost small" id="refreshBtn">Refresh</button>
     <button class="btn-ghost" id="printBtn">Export / Print</button>
@@ -528,10 +534,16 @@ tbody.pg-anim-prev{ animation: pgSlidePrev .28s ease; }
           <div class="mini-title">Agreement funnel</div>
           <div id="miniAgSvg"></div>
         </div>
-        <div class="mini-box mini-done" style="grid-area:bag;" id="boxAgDone">
-          <div class="mini-title">Agreement done</div>
-          <div class="mini-big" id="miniAgDone">–</div>
-          <div class="mini-qmove" id="miniAgMove"></div>
+        <div class="mini-split" style="grid-area:bag;">
+          <div class="mini-box mini-done" id="boxAgDone">
+            <div class="mini-title">Fully Registered</div>
+            <div class="mini-big" id="miniAgDone">–</div>
+            <div class="mini-qmove" id="miniAgMove"></div>
+          </div>
+          <div class="mini-box mini-done mini-signed" id="boxAgSigned" title="Companies whose agreement is Signed, registered or not">
+            <div class="mini-title">Signed companies</div>
+            <div class="mini-big" id="miniAgSigned">–</div>
+          </div>
         </div>
 
         <div class="mini-box mini-funnel" style="grid-area:fpq;" id="boxPqFunnel">
@@ -1016,14 +1028,12 @@ function computeKpisAg(){
   const total = DATA_AG.length;
   const signedDone = DATA_AG.filter(r=>lc(r.agreement_status)==='signed').length;
   const seReg = r => lc(r.se_reg_status)==='registered';
-  const seRegistered = DATA_AG.filter(seReg).length;
   const seNgNotNeeded = DATA_AG.filter(r=>seReg(r) && lc(r.ng_reg_status)==='not needed').length;
   const seNgPending = DATA_AG.filter(r=>seReg(r) && lc(r.ng_reg_status)!=='not needed' && lc(r.ng_reg_status)!=='registered').length;
   const ngRegistered = DATA_AG.filter(r=>lc(r.ng_reg_status)==='registered').length;
   const onHold = DATA_AG.filter(agInactive).length;
   const cards = [
     {num: signedDone, label:'Agreements Signed', sub: 'of '+total+' Tasks', accent:'var(--green)'},
-    {num: seRegistered, label:'SE registered', sub: 'of '+total+' Tasks', accent:'var(--green)'},
     {num: seNgNotNeeded, label:'SE registered, NG not needed', sub: 'of '+total+' Tasks', accent:'var(--green)'},
     {num: seNgPending, label:'SE registered, NG needed but not done', sub: 'of '+total+' Tasks', accent:'var(--amber, #D98E04)'},
     {num: ngRegistered, label:'NG registered', sub: 'of '+total+' Tasks', accent:'var(--green)'},
@@ -1887,11 +1897,12 @@ function renderMiniDash(){
   renderFunnelSVG('miniAgSvg', [
     {label:'Study', count:exAg(1), done:false, moveIn:AM.mv[1].in, moveOut:AM.mv[1].out, tip:agTip(1,'Study')},
     {label:'Agreement Negotiation', count:exAg(2), done:false, moveIn:AM.mv[2].in, moveOut:AM.mv[2].out, tip:agTip(2,'Agreement Negotiation')},
-    {label:'Signed', count:exAg(3), done:false, moveIn:AM.mv[3].in, moveOut:AM.mv[3].out, tip:agTip(3,'Signed',' — registration not finished yet')},
+    {label:'Signed & not Registered yet', count:exAg(3), done:false, moveIn:AM.mv[3].in, moveOut:AM.mv[3].out, tip:agTip(3,'Signed & not Registered yet',' — agreement signed, registration not finished')},
   ], 740, true);
   document.getElementById('miniAgDone').textContent = exAg(5);
+  document.getElementById('miniAgSigned').textContent = DATA_AG.filter(r=>lc(r.agreement_status)==='signed').length;
   document.getElementById('miniAgMove').textContent = AM.mv[5].in>0 ? ('+'+AM.mv[5].in+' '+PERIODS[MOVE_PERIOD].name) : '0 '+PERIODS[MOVE_PERIOD].name;
-  document.getElementById('boxAgDone').title = 'Registered companies — agreement and registration work is done'+(AM.ok?'':' (weekly number: Agreement Log not connected yet)');
+  document.getElementById('boxAgDone').title = 'Fully Registered companies — agreement and registration work is done'+(AM.ok?'':' (weekly number: Agreement Log not connected yet)');
 
   // ---- PQ funnel: first 4 stages as circles; the last stage (Qualified) gets its own big box ----
   const exact = n => PRODUCTS.list.filter(p=>p.stage===n).length; // unique products at their best stage
