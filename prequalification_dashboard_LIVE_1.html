@@ -349,7 +349,7 @@ tbody.pg-anim-prev{ animation: pgSlidePrev .28s ease; }
     </div>
   </div>
   <div class="topbar-meta">
-    <div class="meta-item"><span class="meta-label">Version</span><span class="meta-val">v61 · 25 Nov 2026, 02:10</span></div>
+    <div class="meta-item"><span class="meta-label">Version</span><span class="meta-val">v62 · 10 Dec 2026, 13:05</span></div>
     <div class="meta-item"><span class="meta-label">Data</span><span class="meta-val" id="lastUpdated">Loading…</span></div>
     <button class="btn-ghost small" id="refreshBtn">Refresh</button>
     <button class="btn-ghost" id="printBtn">Export / Print</button>
@@ -674,7 +674,10 @@ const $$ = (sel, ctx=document) => Array.from(ctx.querySelectorAll(sel));
 const esc = (s) => (s===null||s===undefined) ? '' : String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = (s) => (s||'').replace(/\s+/g,' ').trim();
 
-const AG_STAGE_LABELS = {1:'Study', 2:'Agreement Negotiation', 3:'SE Registration', 4:'NG Registration', 5:'Registered'};
+const AG_STAGE_LABELS = {1:'Study', 2:'Agreement Negotiation', 3:'Signed', 5:'Registered'};
+const AG_STAGES = [1,2,3,5];
+const lc = v => String(v||'').trim().toLowerCase();
+const agInactive = r => lc(r.agreement_status)==='on hold' || lc(r.agreement_status)==='will not proceed';
 const PQ_STAGE_LABELS = {1:'Categorized', 2:'Study In Progress', 3:'Compliance Matrix Done', 4:'PQ Submitted', 5:'Qualified Products'};
 const PQ_STAGE_DATE_FIELD = {1:'work_started_date', 2:'study_in_progress_date', 3:'documents_ready_date', 4:'pq_submit_date', 5:'qualified_date'};
 const PQ_STAGE_COLORS = {1:'#6FB3DE', 2:'#1E88C7', 3:'#8354C4', 4:'#D98A15', 5:'#1F9D65'};
@@ -761,25 +764,19 @@ function makeGetter(row){
 }
 
 function computeAgStage(r){
-  if(r.agreement_status==='On Hold') return null; // excluded from funnel, shown separately in alerts
+  // On Hold / Will Not Proceed: left out of the funnel, counted in the On hold KPI card
+  if(agInactive(r)) return null;
+  const st = lc(r.agreement_status), se = lc(r.se_reg_status), ng = lc(r.ng_reg_status);
   const ngRelevant = r.business_line==='National Grid (NG)' || r.business_line==='NG & Distribution (SE)';
 
-  // Registered (final): SE-only companies need SE done; NG/Both companies need NG done
-  const registeredDone = ngRelevant ? (r.ng_reg_status==='Registered') : (r.se_reg_status==='Registered');
-  if(registeredDone) return 5;
+  // Registered (final): NG / NG & Dist companies need NG registered; all others need SE registered
+  if(ngRelevant ? ng==='registered' : se==='registered') return 5;
+  // Signed with neither SE nor NG registration required: nothing left to do
+  if(st==='signed' && se==='not needed' && ng==='not needed') return 5;
 
-  // Signed with neither SE nor NG registration actually required — nothing left to do, straight to Registered
-  if(r.agreement_status==='Signed' && r.se_reg_status==='Not Needed' && r.ng_reg_status==='Not Needed') return 5;
-
-  // NG Registration: NG-relevant, already SE-registered, not yet NG-registered (covers both "actively in progress" and "eligible but not started" — see sub-label)
-  if(ngRelevant && r.se_reg_status==='Registered') return 4;
-
-  // SE Registration: actively pursuing SE registration, or already signed and SE registration not yet complete
-  if(r.se_reg_status==='In Progress' || r.agreement_status==='Signed') return 3;
-
-  if(r.agreement_status==='In Negotiation') return 2;
-
-  return 1; // Not Started / default
+  if(st==='signed') return 3;                                   // Signed, registration not finished
+  if(st==='in negotiation' || st==='with gm') return 2;         // Agreement Negotiation
+  return 1;                                                     // Study: Not Started (blank / N/A also land here)
 }
 // Reads the wording typed in the "PQ Stage" column (same rules as the Apps Script). 0 = blank / not recognised.
 function stageFromText(v){
@@ -899,7 +896,8 @@ function expiryBadge(row){
   return `<span class="cell-mono">${row.remaining_days}d</span>`;
 }
 function agStageBadge(n, status){
-  if(status==='On Hold') return `<span class="badge badge-onhold">On hold</span>`;
+  if(lc(status)==='on hold') return `<span class="badge badge-onhold">On hold</span>`;
+  if(lc(status)==='will not proceed') return `<span class="badge badge-onhold">Will not proceed</span>`;
   if(!n) return `<span class="badge badge-notstarted">—</span>`;
   if(n===5) return `<span class="badge badge-yes">${esc(AG_STAGE_LABELS[n])}</span>`;
   return `<span class="badge badge-stage">${esc(AG_STAGE_LABELS[n]||'')}</span>`;
@@ -993,12 +991,10 @@ function renderFunnelSVG(containerId, stages, wOverride, mini){
 }
 function renderAgFlow(){
   const exact = n => DATA_AG.filter(r=>r.stage===n).length;
-  const ngBucket = exact(4); // = companies that need NG registration and have already finished SE
   renderFunnelSVG('flowSvgWrapAg', [
     {label:'Study', sub:'in progress', count:exact(1), done:false},
     {label:'Agreement Negotiation', sub:'in progress', count:exact(2), done:false},
-    {label:'SE Registration', sub:'in progress', count:exact(3), done:false},
-    {label:'NG Registration', sub:ngBucket+' pending to start', count:ngBucket, done:false},
+    {label:'Signed', sub:'registration pending', count:exact(3), done:false},
     {label:'Registered Companies', sub:'work is done', count:exact(5), done:true},
   ]);
 }
@@ -1018,13 +1014,20 @@ function renderPqFlow(){
 // ---------- KPIs ----------
 function computeKpisAg(){
   const total = DATA_AG.length;
-  const signedDone = DATA_AG.filter(r=>r.agreement_status==='Signed').length;
-  const seRegistered = DATA_AG.filter(r=>r.se_reg_status==='Registered').length;
-  const ngRegistered = DATA_AG.filter(r=>r.ng_reg_status==='Registered').length;
+  const signedDone = DATA_AG.filter(r=>lc(r.agreement_status)==='signed').length;
+  const seReg = r => lc(r.se_reg_status)==='registered';
+  const seRegistered = DATA_AG.filter(seReg).length;
+  const seNgNotNeeded = DATA_AG.filter(r=>seReg(r) && lc(r.ng_reg_status)==='not needed').length;
+  const seNgPending = DATA_AG.filter(r=>seReg(r) && lc(r.ng_reg_status)!=='not needed' && lc(r.ng_reg_status)!=='registered').length;
+  const ngRegistered = DATA_AG.filter(r=>lc(r.ng_reg_status)==='registered').length;
+  const onHold = DATA_AG.filter(agInactive).length;
   const cards = [
     {num: signedDone, label:'Agreements Signed', sub: 'of '+total+' Tasks', accent:'var(--green)'},
     {num: seRegistered, label:'SE registered', sub: 'of '+total+' Tasks', accent:'var(--green)'},
+    {num: seNgNotNeeded, label:'SE registered, NG not needed', sub: 'of '+total+' Tasks', accent:'var(--green)'},
+    {num: seNgPending, label:'SE registered, NG needed but not done', sub: 'of '+total+' Tasks', accent:'var(--amber, #D98E04)'},
     {num: ngRegistered, label:'NG registered', sub: 'of '+total+' Tasks', accent:'var(--green)'},
+    {num: onHold, label:'On hold / Will not proceed', sub: 'of '+total+' Tasks', accent:'var(--red, #C0392B)'},
   ];
   document.getElementById('kpiStripAg').innerHTML = cards.map(c=>`
     <div class="kpi-card" style="--kpi-accent:${c.accent}"><div class="kpi-num">${c.num}</div><div class="kpi-label">${c.label}</div><div class="kpi-sub">${c.sub}</div></div>`).join('');
@@ -1185,7 +1188,7 @@ function populateFiltersAg(){
   stSel.innerHTML = '<option value="">All stages</option>';
   blSel.innerHTML = '<option value="">All business lines</option>';
   statusSel.innerHTML = '<option value="">All statuses</option>';
-  [1,2,3,4,5].forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=AG_STAGE_LABELS[n]; stSel.appendChild(o); });
+  AG_STAGES.forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=AG_STAGE_LABELS[n]; stSel.appendChild(o); });
   uniqueVals(DATA_AG,'business_line').forEach(v=>{ const o=document.createElement('option'); o.value=v; o.textContent=v; blSel.appendChild(o); });
   uniqueVals(DATA_AG,'agreement_status').forEach(v=>{ const o=document.createElement('option'); o.value=v; o.textContent=v; statusSel.appendChild(o); });
 }
@@ -1672,8 +1675,7 @@ let AG_LOG = null;   // null = not connected / unreadable
 function agStageFromText(v){
   const t = String(v||'').toLowerCase();
   if(!t) return 0;
-  if(t.indexOf('ng reg')>-1) return 4;
-  if(t.indexOf('se reg')>-1) return 3;
+  if(t.indexOf('ng reg')>-1 || t.indexOf('se reg')>-1 || t.indexOf('signed')>-1) return 3; // old log names map onto Signed
   if(t.indexOf('negotiation')>-1) return 2;
   if(t.indexOf('study')>-1) return 1;
   if(t.indexOf('registered')>-1) return 5;
@@ -1885,8 +1887,7 @@ function renderMiniDash(){
   renderFunnelSVG('miniAgSvg', [
     {label:'Study', count:exAg(1), done:false, moveIn:AM.mv[1].in, moveOut:AM.mv[1].out, tip:agTip(1,'Study')},
     {label:'Agreement Negotiation', count:exAg(2), done:false, moveIn:AM.mv[2].in, moveOut:AM.mv[2].out, tip:agTip(2,'Agreement Negotiation')},
-    {label:'SE Registration', count:exAg(3), done:false, moveIn:AM.mv[3].in, moveOut:AM.mv[3].out, tip:agTip(3,'SE Registration')},
-    {label:'NG Registration', count:exAg(4), done:false, moveIn:AM.mv[4].in, moveOut:AM.mv[4].out, tip:agTip(4,'NG Registration',' — '+exAg(4)+' pending to start')},
+    {label:'Signed', count:exAg(3), done:false, moveIn:AM.mv[3].in, moveOut:AM.mv[3].out, tip:agTip(3,'Signed',' — registration not finished yet')},
   ], 740, true);
   document.getElementById('miniAgDone').textContent = exAg(5);
   document.getElementById('miniAgMove').textContent = AM.mv[5].in>0 ? ('+'+AM.mv[5].in+' '+PERIODS[MOVE_PERIOD].name) : '0 '+PERIODS[MOVE_PERIOD].name;
